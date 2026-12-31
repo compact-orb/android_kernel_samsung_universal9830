@@ -25,10 +25,42 @@
 #include "hook/hook_manager.h"
 #include "feature/kernel_umount.h"
 #include "compat/kernel_compat.h"
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#include "selinux/selinux.h"
+
+static inline bool is_zygote_isolated_service_uid(uid_t uid)
+{
+    uid %= 100000;
+    return (uid >= 90000 && uid < 100000);
+}
+
+static inline bool is_zygote_normal_app_uid(uid_t uid)
+{
+    uid %= 100000;
+    return (uid >= 10000 && uid <= 19999);
+}
+
+extern u32 susfs_zygote_sid;
+#endif // #ifdef CONFIG_KSU_SUSFS
 
 int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
 {
     // we rely on the fact that zygote always call setresuid(3) with same uids
+
+#ifdef CONFIG_KSU_SUSFS
+    // We are only interested in processes spawned by zygote
+    if (!susfs_is_sid_equal(current_cred(), susfs_zygote_sid)) {
+        return 0;
+    }
+
+    // Check if spawned process is isolated service first, and force to do umount if so
+    if (is_zygote_isolated_service_uid(new_uid)) {
+        susfs_set_current_proc_no_su();
+        susfs_set_current_proc_umounted();
+        goto do_umount;
+    }
+#endif // #ifdef CONFIG_KSU_SUSFS
 
     pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
 
@@ -51,6 +83,15 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
         return 0;
     }
 
+#ifdef CONFIG_KSU_SUSFS
+    // Check if spawned process is normal user app and needs to be umounted
+    if (likely(is_zygote_normal_app_uid(new_uid) && ksu_uid_should_umount(new_uid))) {
+        susfs_set_current_proc_no_su();
+        susfs_set_current_proc_umounted();
+        goto do_umount;
+    }
+#endif // #ifdef CONFIG_KSU_SUSFS
+
     if (ksu_is_allow_uid_for_current(new_uid)) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
         if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {
@@ -69,10 +110,22 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
 #endif
     }
 
+#ifndef CONFIG_KSU_SUSFS
     // Handle kernel umount
     ksu_handle_umount(old_uid, new_uid);
 
     return 0;
+#else
+    if (!ksu_is_allow_uid_for_current(new_uid))
+        susfs_set_current_proc_no_su();
+    return 0;
+
+do_umount:
+    // Handle kernel umount
+    ksu_handle_umount(old_uid, new_uid);
+
+    return 0;
+#endif // #ifndef CONFIG_KSU_SUSFS
 }
 
 void __init ksu_setuid_hook_init(void)

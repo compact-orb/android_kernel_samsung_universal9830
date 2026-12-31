@@ -10,6 +10,9 @@
 #include "compat/kernel_compat.h"
 #include "setuid_hook.h"
 #include "manager/throne_tracker.h"
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs.h>
+#endif
 
 #ifndef KSU_KPROBES_HOOK
 
@@ -95,6 +98,12 @@ static int ksu_inode_rename(struct inode *old_dir, struct dentry *old_dentry,
 	} else {
 		track_throne(false);
 	}
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+	susfs_parse_priority_app_strings();
+#endif
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	susfs_parse_sus_path_app_strings();
+#endif
 
 	return 0;
 }

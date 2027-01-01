@@ -29,6 +29,9 @@
 #include "supercall/supercall.h"
 #include "infra/symbol_resolver.h"
 #include "preinit/preinit.h"
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#endif
 
 static int do_grant_root(void __user *arg)
 {
@@ -530,6 +533,37 @@ static int do_manage_mark(void __user *arg)
 		pr_err("manage_mark: invalid operation %u\n", cmd.operation);
 		return -EINVAL;
 	}
+	}
+	if (copy_to_user(arg, &cmd, sizeof(cmd))) {
+		pr_err("manage_mark: copy_to_user failed\n");
+		return -EFAULT;
+	}
+
+	return 0;
+#elif defined(CONFIG_KSU_SUSFS)
+	struct ksu_manage_mark_cmd cmd;
+	int ret = 0;
+
+	if (copy_from_user(&cmd, arg, sizeof(cmd))) {
+		pr_err("manage_mark: copy_from_user failed\n");
+		return -EFAULT;
+	}
+
+	switch (cmd.operation) {
+	case KSU_MARK_GET:
+		ret = susfs_is_current_proc_umounted() ? 0 : 1;
+		pr_info("manage_mark: ret for pid %d: %d\n", cmd.pid, ret);
+		cmd.result = (u32)ret;
+		break;
+	case KSU_MARK_MARK:
+	case KSU_MARK_UNMARK:
+		break;
+	case KSU_MARK_REFRESH:
+		pr_info("susfs: cmd: KSU_MARK_REFRESH: do nothing\n");
+		break;
+	default:
+		pr_err("manage_mark: invalid operation %u\n", cmd.operation);
+		return -EINVAL;
 	}
 	if (copy_to_user(arg, &cmd, sizeof(cmd))) {
 		pr_err("manage_mark: copy_to_user failed\n");

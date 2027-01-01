@@ -39,6 +39,64 @@ Only two files under `drivers/kernelsu/` differ from upstream `aff55cb`:
   inspected after releasing the file reference. Drop the helper if upstream
   adds manual-hook `vfs_fstat` support natively.
 
+## SUSFS v2.4.0 (`lineage-24.0-ksun-susfs`)
+
+- **Upstream source**: `JackA1ltman/NonGKI_Kernel_Build_2nd` (`mainline`
+  branch, `Patches/Patch/susfs_patch_to_4.19.patch`, SUSFS `v2.4.0`), plus
+  KernelSU-Next `legacy` SUSFS glue across `drivers/kernelsu/` (11 files)
+  and `CONFIG_KSU_SUSFS_*` options in `arch/arm64/configs/ksu.config`.
+- **Verbatim upstream kernel files (15 of 22)**: `block/ioprio.c`,
+  `fs/Makefile`, `fs/notify/fdinfo.c`, `fs/proc/base.c`,
+  `fs/proc/cmdline.c`, `fs/proc/fd.c`, `fs/readdir.c`, `fs/stat.c`,
+  `fs/statfs.c`, `fs/super.c`, `include/linux/susfs.h`,
+  `include/linux/susfs_def.h`, `kernel/sys.c`, `mm/memory.c`, and
+  `scripts/link-vmlinux.sh` match `susfs_patch_to_4.19.patch` verbatim.
+
+### Local fixes and adaptations over upstream SUSFS v2.4.0
+
+7 kernel files and 2 KernelSU-Next glue files carry local fixes or 4.19
+tree adaptations:
+
+- **`fs/namei.c` (`lookup_fast`)**: Removed the dead
+  `if (d_in_lookup(dentry)) d_lookup_done(dentry);` block in the non-RCU
+  `lookup_fast` `sus_path` branch (dentries returned by `__d_lookup()` are
+  not in parallel-lookup state).
+- **`fs/namespace.c` (`vfs_create_mount`,
+  `susfs_get_non_sus_mnt_id_from_mnt`,
+  `susfs_get_non_sus_vfsmnt_from_vfsmnt`)**:
+  - Tree adaptation: passed `fc->source ?: "none"` instead of
+    `name ?: "none"` because LineageOS 4.19 backports `fs_context`.
+  - Bugfix in `susfs_get_non_sus_mnt_id_from_mnt()`: guarded
+    `mnt ? mnt->mnt_id : orig_mnt->mnt_id` after the parent walk loop.
+  - Bugfix in `susfs_get_non_sus_vfsmnt_from_vfsmnt()`: in the
+    `!mnt->mnt.mnt_root || IS_ERR(mnt->mnt.mnt_root)` fallback path
+    returning `vfsmnt`, added `mntget(vfsmnt)` and a NULL/`IS_ERR`-guarded
+    `dget(vfsmnt->mnt_root)` to uphold the caller's refcount contract.
+- **`fs/proc/task_mmu.c` (`pagemap_read`)**: Added
+  `vma->vm_start <= start_vaddr` before treating a `find_vma()` result as
+  covering `start_vaddr` (`find_vma()` returns the first VMA with
+  `vm_end > addr`, which may lie above an unmapped gap).
+- **`fs/proc_namespace.c` (`show_vfsmnt`, `show_mountinfo`)**: Tree
+  adaptation — dropped the `sb->s_op->show_options2` branch and kept
+  `sb->s_op->show_options`, as this 4.19 tree does not define
+  `show_options2`.
+- **`fs/susfs.c` (`susfs_init`)**: Removed a stray trailing `\` after
+  `void susfs_init(void) {`.
+- **`scripts/kallsyms.c` (`symbol_valid`)**: Added prefix filters
+  (`ksu_`, `susfs_`, `kernelsu_`, and exact `ksuver_override`) ahead of
+  upstream's static `ksu_susfs_prefixes[]` list so newer KernelSU-Next
+  `legacy` symbols are also stripped when
+  `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y`.
+- **`security/selinux/avc.c` (`avc_dump_query`) &
+  `drivers/kernelsu/selinux/selinux.c` (`susfs_is_current_ksu_domain`,
+  `susfs_is_current_init_domain`)**: Added `susfs_ksu_sid &&` and
+  `susfs_init_sid &&` zero-SID guards so an uninitialized early-boot `0`
+  SID cannot falsely match `tsid` or `current_sid()`.
+- **`drivers/kernelsu/hook/setuid_hook.c`
+  (`is_zygote_isolated_service_uid`)**: Widened the check to
+  `uid >= 90000 && uid < 100000` to cover both `app_zygote` isolated
+  processes (`90000-98999`) and standard isolated services (`99000-99999`).
+
 ## AmneziaWG Kernel Module (CI out-of-tree)
 
 - **Upstream source**: `amnezia-vpn/amneziawg-linux-kernel-module`, commit

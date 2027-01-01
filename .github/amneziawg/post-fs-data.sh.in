@@ -1,0 +1,40 @@
+#!/system/bin/sh
+# Load amneziawg.ko early in boot before other modules' service.sh run.
+
+case "$0" in
+	*/*) MODDIR="${0%/*}" ;;
+	*) MODDIR="." ;;
+esac
+EXPECTED_RELEASE="@KERNEL_RELEASE@"
+CURRENT_RELEASE="$(uname -r)"
+
+log_msg() {
+	level="$1"
+	shift
+	if command -v log >/dev/null 2>&1; then
+		log -p "${level}" -t AmneziaWG "$*"
+	fi
+}
+
+if [ "${CURRENT_RELEASE}" != "${EXPECTED_RELEASE}" ]; then
+	log_msg w "Skipping load: kernel ${CURRENT_RELEASE}" \
+		"!= expected ${EXPECTED_RELEASE}"
+	exit 0
+fi
+
+if grep -q '^amneziawg ' /proc/modules 2>/dev/null; then
+	exit 0
+fi
+
+if [ ! -f "${MODDIR}/amneziawg.ko" ]; then
+	log_msg w "Module missing: ${MODDIR}/amneziawg.ko"
+	exit 0
+fi
+
+if insmod "${MODDIR}/amneziawg.ko"; then
+	log_msg i "Loaded amneziawg.ko for ${CURRENT_RELEASE}"
+else
+	log_msg e "Failed to load amneziawg.ko for ${CURRENT_RELEASE}"
+fi
+
+exit 0

@@ -1,0 +1,6 @@
+id=amneziawg_universal9830
+name=AmneziaWG Kernel Module (@DEVICE@)
+version=@RELEASE_TAG@
+versionCode=@VERSION_CODE@
+author=compact-orb
+description=Out-of-tree amneziawg.ko for @KERNEL_RELEASE@

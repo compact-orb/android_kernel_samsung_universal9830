@@ -1,0 +1,141 @@
+diff --git a/src/Kbuild b/src/Kbuild
+index a154c7b..ac7c3ca 100644
+--- a/src/Kbuild
++++ b/src/Kbuild
+@@ -16,9 +16,13 @@ else
+ 	kbuild-dir := $(src)
+ endif
+ 
++ifeq ($(wildcard $(srctree)/include/crypto/chacha20poly1305.h),)
+ ifeq ($(shell [ $(VERSION) -lt 5 -o \( $(VERSION) -eq 5 -a $(PATCHLEVEL) -lt 10 \) ] && echo y),y)
+ 	include $(src)/crypto/Kbuild.include
+ endif
++else
++ccflags-y += -DCOMPAT_KERNEL_HAS_CRYPTO_LIB
++endif
+ include $(src)/compat/Kbuild.include
+ 
+ obj-$(if $(KBUILD_EXTMOD),m,$(CONFIG_AMNEZIAWG)) := amneziawg.o
+diff --git a/src/compat/Kbuild.include b/src/compat/Kbuild.include
+index 4c12d29..8ab2a67 100644
+--- a/src/compat/Kbuild.include
++++ b/src/compat/Kbuild.include
+@@ -135,3 +135,16 @@ endif
+ ifeq ($(wildcard $(srctree)/include/linux/sprintf.h),)
+ ccflags-y += -I$(kbuild-dir)/compat/sprintf/include
+ endif
++
++ifneq ($(shell grep -s -F "ktime_get_coarse_boottime_ns" "$(srctree)/include/linux/timekeeping.h"),)
++ccflags-y += -DCOMPAT_KERNEL_HAS_KTIME_COARSE_BOOTTIME_NS
++endif
++ifneq ($(shell grep -s -F "ip_tunnel_parse_protocol" "$(srctree)/include/net/ip_tunnels.h"),)
++ccflags-y += -DCOMPAT_KERNEL_HAS_IP_TUNNEL_PARSE_PROTOCOL
++endif
++ifneq ($(shell grep -s -F "dst_cache_reset_now" "$(srctree)/include/net/dst_cache.h"),)
++ccflags-y += -DCOMPAT_KERNEL_HAS_DST_CACHE_RESET_NOW
++endif
++ifneq ($(shell grep -s -F "skb_queue_empty_lockless" "$(srctree)/include/linux/skbuff.h"),)
++ccflags-y += -DCOMPAT_KERNEL_HAS_SKB_QUEUE_EMPTY_LOCKLESS
++endif
+diff --git a/src/compat/compat.h b/src/compat/compat.h
+index e729d22..5e3b118 100644
+--- a/src/compat/compat.h
++++ b/src/compat/compat.h
+@@ -411,6 +411,7 @@ static inline u64 __compat_jiffies64_to_nsecs(u64 j)
+ }
+ #define jiffies64_to_nsecs __compat_jiffies64_to_nsecs
+ #endif
++#ifndef COMPAT_KERNEL_HAS_KTIME_COARSE_BOOTTIME_NS
+ static inline u64 ktime_get_coarse_boottime_ns(void)
+ {
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
+@@ -422,6 +423,7 @@ static inline u64 ktime_get_coarse_boottime_ns(void)
+ #endif
+ }
+ #endif
++#endif
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)
+ #include <linux/inetdevice.h>
+@@ -894,7 +896,7 @@ static inline void skb_mark_not_on_list(struct sk_buff *skb)
+ #endif
+ #endif
+ 
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 200) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 249)) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 285)) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 320))) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(ISUBUNTU2004)
++#if !defined(COMPAT_KERNEL_HAS_CRYPTO_LIB) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 200) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 249)) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 285)) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 320))) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(ISUBUNTU2004)
+ #define COMPAT_INIT_CRYPTO
+ #define blake2s_init zinc_blake2s_init
+ #define blake2s_init_key zinc_blake2s_init_key
+@@ -946,7 +948,7 @@ static inline void skb_mark_not_on_list(struct sk_buff *skb)
+ #define chacha20_neon zinc_chacha20_neon
+ #endif
+ 
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(COMPAT_KERNEL_HAS_CRYPTO_LIB)
+ #define COMPAT_CRYPTO_IS_ZINC
+ #define COMPAT_MAYBE_SIMD_CONTEXT(ctx) , ctx
+ #else
+@@ -1088,6 +1090,7 @@ static inline void skb_reset_redirect(struct sk_buff *skb)
+ #endif
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
++#ifndef COMPAT_KERNEL_HAS_IP_TUNNEL_PARSE_PROTOCOL
+ #include <linux/skbuff.h>
+ #include <linux/ip.h>
+ #include <linux/ipv6.h>
+@@ -1103,6 +1106,7 @@ static inline __be16 ip_tunnel_parse_protocol(const struct sk_buff *skb)
+ 		return htons(ETH_P_IPV6);
+ 	return 0;
+ }
++#endif
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0) || defined(ISRHEL8)
+ static const struct header_ops ip_tunnel_header_ops = { .parse_protocol = ip_tunnel_parse_protocol };
+ #else
+@@ -1148,7 +1152,7 @@ struct dst_cache_pcpu {
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0) && \
+     !(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 7) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0)) && \
+     !(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 84) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)) && \
+-    !defined(ISRHEL9)
++    !defined(ISRHEL9) && !defined(COMPAT_KERNEL_HAS_DST_CACHE_RESET_NOW)
+ static inline void dst_cache_reset_now(struct dst_cache *dst_cache)
+ {
+ 	int i;
+@@ -1251,14 +1255,11 @@ static inline u32 get_random_u32_inclusive(u32 floor, u32 ceil)
+ #define COMPAT_GENL_HAS_RESV_START_OP
+ #endif
+ 
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 2) && \
+-	!(LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 296) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0)) && \
+-	!(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 229) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 5, 0)) && \
+-	!(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 163) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)) && \
+-	!(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 86) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0))
+-#undef DEV_STATS_INC
++#include <linux/netdevice.h>
++#ifndef DEV_STATS_INC
+ #define DEV_STATS_INC(DEV, FIELD) ++DEV->stats.FIELD
+-#undef DEV_STATS_ADD
++#endif
++#ifndef DEV_STATS_ADD
+ #define DEV_STATS_ADD(DEV, FIELD, VAL) DEV->stats.FIELD += VAL
+ #endif
+ 
+@@ -1294,6 +1295,10 @@ static inline int timer_delete(struct timer_list *timer)
+ {
+ 	return del_timer(timer);
+ }
++static inline int timer_delete_sync(struct timer_list *timer)
++{
++	return del_timer_sync(timer);
++}
+ #endif
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
+@@ -1353,7 +1358,7 @@ static inline void netif_set_tso_max_size(struct net_device *dev, unsigned int s
+ #define __nonstring
+ #endif
+ 
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0) && !defined(COMPAT_KERNEL_HAS_SKB_QUEUE_EMPTY_LOCKLESS)
+ static inline bool skb_queue_empty_lockless(const struct sk_buff_head *list)
+ {
+ 	return READ_ONCE(list->next) == (const struct sk_buff *) list;

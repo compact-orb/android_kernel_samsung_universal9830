@@ -1,0 +1,192 @@
+name: Build universal9830 Kernel
+
+on:
+  push:
+    tags:
+      - '*-ksun-r*'
+      - '*-ksun-susfs-r*'
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Target device (or all official LineageOS 24 devices)
+        required: true
+        default: z3s
+        type: choice
+        options:
+          - z3s
+          - all
+          - c1s
+          - c2s
+          - r8s
+          - x1s
+          - y2s
+
+permissions:
+  contents: read
+
+env:
+  AMNEZIAWG_SHA: 63ed35de3d3f135b17e8eae0b84949e7700303be
+  ANYKERNEL_SHA: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+  CLANG_SHA: 54220fd601050b350b2af7adc913089ebf0e7aed
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run shellcheck on CI and module scripts
+        run: |
+          shellcheck --shell=bash .github/scripts/*.sh
+          shellcheck --shell=sh .github/amneziawg/post-fs-data.sh.in
+
+      - name: Check script syntax
+        run: |
+          for script in .github/scripts/*.sh; do
+            bash -o noexec "${script}"
+          done
+          sh -o noexec .github/amneziawg/post-fs-data.sh.in
+
+  build:
+    needs: lint
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        device: >-
+          ${{ fromJSON(
+            github.event_name == 'workflow_dispatch' &&
+            inputs.device != 'all' &&
+            format('["{0}"]', inputs.device) ||
+            '["c1s","c2s","r8s","x1s","y2s","z3s"]'
+          ) }}
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v7
+        with:
+          path: kernel
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --quiet --yes --no-install-recommends \
+            bc bison cpio flex libelf-dev libssl-dev lz4 patch zip
+
+      - name: Cache AOSP Clang r416183b
+        id: cache-clang
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/clang-r416183b
+          key: clang-r416183b-${{ env.CLANG_SHA }}
+
+      - name: Checkout AOSP Clang r416183b
+        if: steps.cache-clang.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b
+          ref: ${{ env.CLANG_SHA }}
+          path: clang-r416183b
+
+      - name: Move Clang into runner temp cache path
+        if: steps.cache-clang.outputs.cache-hit != 'true'
+        run: |
+          rm --force --recursive clang-r416183b/.git \
+            "${{ runner.temp }}/clang-r416183b"
+          mv clang-r416183b "${{ runner.temp }}/clang-r416183b"
+
+      - name: Checkout pinned AnyKernel3
+        uses: actions/checkout@v7
+        with:
+          repository: osm0sis/AnyKernel3
+          ref: ${{ env.ANYKERNEL_SHA }}
+          path: anykernel3
+
+      - name: Checkout pinned AmneziaWG kernel module
+        uses: actions/checkout@v7
+        with:
+          repository: amnezia-vpn/amneziawg-linux-kernel-module
+          ref: ${{ env.AMNEZIAWG_SHA }}
+          path: amneziawg
+
+      - name: Resolve version and LOCALVERSION
+        id: version
+        working-directory: kernel
+        run: bash .github/scripts/resolve-version.sh
+
+      - name: Build kernel Image and Module.symvers
+        working-directory: kernel
+        env:
+          CLANG_DIR: ${{ runner.temp }}/clang-r416183b
+          DEVICE: ${{ matrix.device }}
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+        run: |
+          bash .github/scripts/build-kernel.sh \
+            --clang-dir "${CLANG_DIR}" \
+            --device "${DEVICE}" \
+            --local-version "${LOCAL_VERSION}" \
+            --out-dir ../out
+
+      - name: Package AnyKernel3 zip
+        working-directory: kernel
+        env:
+          DEVICE: ${{ matrix.device }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+        run: |
+          bash .github/scripts/package-anykernel.sh \
+            --anykernel-dir ../anykernel3 \
+            --device "${DEVICE}" \
+            --image ../out/arch/arm64/boot/Image \
+            --kernel-string "${DEVICE} ${RELEASE_TAG}" \
+            --output "../dist/AnyKernel3-${DEVICE}-${RELEASE_TAG}.zip"
+
+      - name: Build and package AmneziaWG module zip
+        working-directory: kernel
+        env:
+          CLANG_DIR: ${{ runner.temp }}/clang-r416183b
+          DEVICE: ${{ matrix.device }}
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+        run: |
+          bash .github/scripts/package-amneziawg.sh \
+            --amneziawg-dir ../amneziawg \
+            --clang-dir "${CLANG_DIR}" \
+            --device "${DEVICE}" \
+            --local-version "${LOCAL_VERSION}" \
+            --out-dir ../out \
+            --output "../dist/AmneziaWG-${DEVICE}-${RELEASE_TAG}.zip" \
+            --release-tag "${RELEASE_TAG}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.device }}
+          path: dist/*.zip
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built zips
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: sha256sum --binary AnyKernel3-*.zip AmneziaWG-*.zip > SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/AnyKernel3-*.zip dist/AmneziaWG-*.zip dist/SHA256SUMS \
+            --generate-notes \
+            --title "${GITHUB_REF_NAME}" \
+            --verify-tag
